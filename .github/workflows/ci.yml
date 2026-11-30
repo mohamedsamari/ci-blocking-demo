@@ -74,9 +74,9 @@ jobs:
           aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
           image --input /image.tar
           --scanners vuln
-          --severity HIGH,CRITICAL
+          --severity CRITICAL
           --ignore-unfixed
-          --exit-code 0
+          --exit-code 1
           --no-progress
           --table-mode detailed
   # Same logic as the company ci-ok: fails if any needed job failed or was cancelled.
