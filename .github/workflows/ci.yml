@@ -78,6 +78,7 @@ jobs:
           --ignore-unfixed
           --exit-code 0
           --no-progress
+          --table-mode detailed
   # Same logic as the company ci-ok: fails if any needed job failed or was cancelled.
 
   ci-ok:
