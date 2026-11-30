@@ -1,0 +1,4 @@
+# tar CVE-2026-59873: DoS via gzip bomb, in the tar bundled with npm.
+# Reason: npm is never run in production, so this code path is not reachable.
+# Accepted by: Mohamed Samari (test). Review date below (exp:).
+CVE-2026-59873 exp:2026-12-31
