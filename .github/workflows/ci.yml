@@ -71,6 +71,7 @@ jobs:
         run: >-
           docker run --rm
           -v "$PWD/image.tar:/image.tar:ro"
+          -v "$PWD/.trivyignore:/.trivyignore:ro"
           aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
           image --input /image.tar
           --scanners vuln
@@ -79,6 +80,7 @@ jobs:
           --exit-code 1
           --no-progress
           --table-mode detailed
+          --ignorefile /.trivyignore
   # Same logic as the company ci-ok: fails if any needed job failed or was cancelled.
 
   ci-ok:
