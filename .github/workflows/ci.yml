@@ -203,7 +203,8 @@ jobs:
             if [ $((tv_c + tv_h)) -gt 0 ]; then
               echo ''
               echo '**Trivy**'
-              jq -r '[.Results[]?.Vulnerabilities[]?] | .[:10][] | "- \(.Severity) `\(.PkgName)` \(.VulnerabilityID), fixed in \(.FixedVersion)"' "$tv"
+              jq -r '[.Results[]?.Vulnerabilities[]?] | sort_by(if .Severity == "CRITICAL" then 0 else 1 end) | .[:10][] | "- \(.Severity) `\(.PkgName)` \(.VulnerabilityID), fixed in \(.FixedVersion)"' "$tv"
+              if [ $((tv_c + tv_h)) -gt 10 ]; then echo "- ... and $((tv_c + tv_h - 10)) more (see the job log)"; fi
             fi
             echo ''
             echo '_Only CRITICAL Trivy findings block the merge. Full details are in the job logs._'
