@@ -1,4 +1,4 @@
-# Test, in a personal repository, of the blocking setup planned for the company CI.
+# Demo of the security CI: Semgrep + Gitleaks + Trivy, CI OK, and one PR summary comment.
 name: CI Blocking Test
 
 on:
@@ -19,7 +19,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The repo is owned by another user inside the container, so git refuses to read it without this.
       - name: Allow git in workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
@@ -31,8 +30,17 @@ jobs:
           --config p/typescript
           --config p/javascript
           --baseline-commit "$BASE_SHA"
+          --json-output=semgrep.json
           --error
           --metrics=off
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: semgrep-results
+          path: semgrep.json
+          if-no-files-found: ignore
 
   gitleaks:
     name: Secret scan (Gitleaks)
@@ -51,9 +59,16 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: gitleaks git --log-opts="$BASE_SHA..$HEAD_SHA" --redact --verbose
+        run: gitleaks git --log-opts="$BASE_SHA..$HEAD_SHA" --redact --verbose --report-path gitleaks.json
 
-    # Trivy scans the built image (OS packages + libraries). Report only for now: not part of ci-ok.
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gitleaks-results
+          path: gitleaks.json
+          if-no-files-found: ignore
+
   trivy:
     name: Image scan (Trivy)
     runs-on: ubuntu-latest
@@ -61,13 +76,49 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build image (no push)
-        run: docker build -t demo-app:${{ github.sha }} docker/
+        run: docker build -t demo-app:scan docker/
 
       # Export the image to a file, so Trivy does not need access to the Docker daemon.
       - name: Export image
-        run: docker save demo-app:${{ github.sha }} -o image.tar
+        run: docker save demo-app:scan -o image.tar
 
-      - name: Scan image with Trivy
+      # Report: shows HIGH and CRITICAL, never fails.
+      - name: Trivy report (HIGH and CRITICAL)
+        run: >-
+          docker run --rm
+          -v "$PWD/image.tar:/image.tar:ro"
+          -v "$PWD/.trivyignore:/.trivyignore:ro"
+          aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+          image --input /image.tar
+          --scanners vuln
+          --severity HIGH,CRITICAL
+          --ignore-unfixed
+          --ignorefile /.trivyignore
+          --exit-code 0
+          --no-progress
+          --table-mode detailed
+
+      # Same scan, saved as JSON for the PR summary.
+      - name: Trivy results file
+        run: >-
+          mkdir -p trivy-out &&
+          docker run --rm
+          -v "$PWD/image.tar:/image.tar:ro"
+          -v "$PWD/.trivyignore:/.trivyignore:ro"
+          -v "$PWD/trivy-out:/out"
+          aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+          image --input /image.tar
+          --scanners vuln
+          --severity HIGH,CRITICAL
+          --ignore-unfixed
+          --ignorefile /.trivyignore
+          --format json
+          --output /out/trivy.json
+          --exit-code 0
+          --quiet
+
+      # Check: fails the job only on CRITICAL.
+      - name: Trivy check (fails on CRITICAL)
         run: >-
           docker run --rm
           -v "$PWD/image.tar:/image.tar:ro"
@@ -77,17 +128,97 @@ jobs:
           --scanners vuln
           --severity CRITICAL
           --ignore-unfixed
+          --ignorefile /.trivyignore
           --exit-code 1
           --no-progress
           --table-mode detailed
-          --ignorefile /.trivyignore
-  # Same logic as the company ci-ok: fails if any needed job failed or was cancelled.
 
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-results
+          path: trivy-out/trivy.json
+          if-no-files-found: ignore
+
+  # Same logic as the company ci-ok: fails if any needed job failed or was cancelled.
   ci-ok:
     name: CI OK
     if: always()
-    needs: [semgrep, gitleaks]
+    needs: [semgrep, gitleaks, trivy]
     runs-on: ubuntu-latest
     steps:
       - run: |
           if [[ "${{ contains(needs.*.result, 'failure') }}" == "true" || "${{ contains(needs.*.result, 'cancelled') }}" == "true" ]]; then exit 1; fi
+
+  # One comment in the PR with the results of all scanners, updated on every push.
+  # Only this job can write to the PR. It never blocks the merge (not part of ci-ok).
+  summary:
+    name: Security summary
+    if: always()
+    needs: [semgrep, gitleaks, trivy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Download results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: results
+
+      - name: Build the summary
+        env:
+          SEMGREP: ${{ needs.semgrep.result }}
+          GITLEAKS: ${{ needs.gitleaks.result }}
+          TRIVY: ${{ needs.trivy.result }}
+        run: |
+          icon() { case "$1" in success) echo "✅ pass";; failure) echo "❌ fail";; skipped) echo "⏭️ skipped";; *) echo "⚠️ $1";; esac; }
+          sg=results/semgrep-results/semgrep.json
+          gl=results/gitleaks-results/gitleaks.json
+          tv=results/trivy-results/trivy.json
+          sg_n=$( [ -f "$sg" ] && jq '.results | length' "$sg" || echo 0 )
+          gl_n=$( [ -f "$gl" ] && jq 'length' "$gl" || echo 0 )
+          tv_c=$( [ -f "$tv" ] && jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' "$tv" || echo 0 )
+          tv_h=$( [ -f "$tv" ] && jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' "$tv" || echo 0 )
+          {
+            echo '<!-- security-summary -->'
+            echo '### Security scan summary'
+            echo ''
+            echo '| Tool | Status | Findings |'
+            echo '| --- | --- | --- |'
+            echo "| Semgrep (code) | $(icon "$SEMGREP") | $sg_n new |"
+            echo "| Gitleaks (secrets) | $(icon "$GITLEAKS") | $gl_n |"
+            echo "| Trivy (image) | $(icon "$TRIVY") | $tv_c CRITICAL, $tv_h HIGH |"
+            if [ "$sg_n" -gt 0 ]; then
+              echo ''
+              echo '**Semgrep**'
+              jq -r '.results[:10][] | "- `\(.path):\(.start.line)` \(.check_id | split(".") | last)"' "$sg"
+            fi
+            if [ "$gl_n" -gt 0 ]; then
+              echo ''
+              echo '**Gitleaks**'
+              jq -r '.[:10][] | "- `\(.File):\(.StartLine)` \(.RuleID)"' "$gl"
+            fi
+            if [ $((tv_c + tv_h)) -gt 0 ]; then
+              echo ''
+              echo '**Trivy**'
+              jq -r '[.Results[]?.Vulnerabilities[]?] | .[:10][] | "- \(.Severity) `\(.PkgName)` \(.VulnerabilityID), fixed in \(.FixedVersion)"' "$tv"
+            fi
+            echo ''
+            echo '_Only CRITICAL Trivy findings block the merge. Full details are in the job logs._'
+          } > summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post or update the PR comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '.[] | select(.body | startswith("<!-- security-summary -->")) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@summary.md
+          else
+            gh pr comment "$PR" --repo "$REPO" --body-file summary.md
+          fi
