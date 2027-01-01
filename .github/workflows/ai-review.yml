@@ -1,0 +1,95 @@
+# AI security reviewer (test). Advice only: it never blocks the merge.
+# Free models may keep the data they receive: use only fake code in this repo.
+name: AI Security Review
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  MODEL: opencode/deepseek-v4.1-flash-free
+
+jobs:
+  # Runs the model. This job can only read the repo.
+  review:
+    name: AI review (OpenCode)
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The agent and the script come from main, not from the PR,
+      # so a PR cannot change the rules of its own review.
+      # OpenCode runs in an empty folder that holds only the agent and the diff.
+      - name: Prepare the review folder
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          work="$RUNNER_TEMP/review"
+          mkdir -p "$work/.opencode/agents"
+          git show "$BASE_SHA:.opencode/agents/security-reviewer.md" > "$work/.opencode/agents/security-reviewer.md"
+          git show "$BASE_SHA:.github/scripts/ai-review.mjs" > "$RUNNER_TEMP/ai-review.mjs"
+          git diff --unified=20 "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/raw.diff"
+          node "$RUNNER_TEMP/ai-review.mjs" prepare "$RUNNER_TEMP/raw.diff" "$work/pr.diff"
+
+      - name: Install OpenCode
+        run: npm install -g @opencode/cli@2.4.5
+
+      - name: Run the security agent
+        run: |
+          cd "$RUNNER_TEMP/review"
+          timeout 300 opencode run --standalone --agent security-reviewer --model "$MODEL" \
+            "Review the pull request in pr.diff. Lines marked + are new, and the number in front is the line number in the new file. Report only issues on + lines." \
+            > "$RUNNER_TEMP/raw-output.txt" || echo "OpenCode failed (exit $?)"
+          cat "$RUNNER_TEMP/raw-output.txt"
+
+      - name: Build the comment
+        if: always()
+        run: |
+          touch "$RUNNER_TEMP/raw-output.txt"
+          node "$RUNNER_TEMP/ai-review.mjs" comment "$RUNNER_TEMP/raw-output.txt" comment.md
+          cat comment.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the comment
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ai-review-comment
+          path: comment.md
+
+  # Posts the comment. This job can write to the PR, but never runs the model.
+  comment:
+    name: AI review comment
+    needs: review
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ai-review-comment
+
+      - name: Post or update the PR comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- ai-security-review -->"))) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@comment.md
+          else
+            gh pr comment "$PR" --repo "$REPO" --body-file comment.md
+          fi
