@@ -31,7 +31,7 @@ function prepare(diff) {
 
 // The model output is untrusted: keep it on one line, and remove
 // what could create mentions, links, HTML or a broken table in the comment.
-function clean(value, max = 400) {
+function clean(value, max = 800) {
   return String(value ?? "")
     .replace(/\s+/g, " ")
     .replace(/[`|<>\[\]]/g, " ")
