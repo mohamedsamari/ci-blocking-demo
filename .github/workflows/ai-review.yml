@@ -1,5 +1,5 @@
 # AI security reviewer (test). Advice only: it never blocks the merge.
-# Free models may keep the data they receive: use only fake code in this repo.
+# The diff is sent to an external service (Groq): use only fake code in this repo.
 name: AI Security Review
 
 on:
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MODEL: opencode/deepseek-v4.1-flash-free
+  MODEL: groq/openai/gpt-oss-120b
 
 jobs:
   # Runs the model. This job can only read the repo.
@@ -47,12 +47,23 @@ jobs:
       - name: Install OpenCode
         run: npm install -g @opencode/cli@2.4.5
 
+      # Only this step receives the API key.
       - name: Run the security agent
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           cd "$RUNNER_TEMP/review"
-          timeout 300 opencode run --standalone --agent security-reviewer --model "$MODEL" \
-            "Review the pull request in pr.diff. Lines marked + are new, and the number in front is the line number in the new file. Report only issues on + lines." \
-            > "$RUNNER_TEMP/raw-output.txt" || echo "OpenCode failed (exit $?)"
+          prompt='Review the pull request in pr.diff. Lines marked + are new, and the number in front is the line number in the new file. Report only issues on + lines. Use tools only to read pr.diff. Then write the JSON directly as your final text message. There is no tool named json: never call a tool to give your answer.'
+          # The model sometimes fails to answer in the right format: try 3 times at most.
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt"
+            if timeout 150 opencode run --standalone --agent security-reviewer --model "$MODEL" "$prompt" > "$RUNNER_TEMP/raw-output.txt" \
+              && grep -q '"findings"' "$RUNNER_TEMP/raw-output.txt"; then
+              break
+            fi
+            echo "Attempt $attempt gave no valid answer"
+            sleep 15
+          done
           cat "$RUNNER_TEMP/raw-output.txt"
 
       - name: Build the comment
