@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MODEL: groq/openai/gpt-oss-120b
+  MODEL: groq/qwen/qwen3.8-27b
 
 jobs:
   # Runs the model. This job can only read the repo.
