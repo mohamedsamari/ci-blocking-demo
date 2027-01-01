@@ -53,9 +53,17 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           cd "$RUNNER_TEMP/review"
-          timeout 300 opencode run --standalone --agent security-reviewer --model "$MODEL" \
-            "Review the pull request in pr.diff. Lines marked + are new, and the number in front is the line number in the new file. Report only issues on + lines." \
-            > "$RUNNER_TEMP/raw-output.txt" || echo "OpenCode failed (exit $?)"
+          prompt='Review the pull request in pr.diff. Lines marked + are new, and the number in front is the line number in the new file. Report only issues on + lines. Use tools only to read pr.diff. Then write the JSON directly as your final text message. There is no tool named json: never call a tool to give your answer.'
+          # The model sometimes fails to answer in the right format: try 3 times at most.
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt"
+            if timeout 150 opencode run --standalone --agent security-reviewer --model "$MODEL" "$prompt" > "$RUNNER_TEMP/raw-output.txt" \
+              && grep -q '"findings"' "$RUNNER_TEMP/raw-output.txt"; then
+              break
+            fi
+            echo "Attempt $attempt gave no valid answer"
+            sleep 15
+          done
           cat "$RUNNER_TEMP/raw-output.txt"
 
       - name: Build the comment
