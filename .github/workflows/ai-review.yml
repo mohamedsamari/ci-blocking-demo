@@ -53,16 +53,34 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           cd "$RUNNER_TEMP/review"
-          prompt='Review the pull request in pr.diff. Lines marked + are new, and the number in front is the line number in the new file. Report only issues on + lines. Use tools only to read pr.diff. Then write the JSON directly as your final text message. There is no tool named json: never call a tool to give your answer.'
-          # The model sometimes fails to answer in the right format: try 3 times at most.
+          # The free Groq plan allows about 1000 output tokens per minute for this model:
+          # ask for short answers, without the extra reasoning text.
+          cat > opencode.json <<'JSON'
+          {
+            "providers": {
+              "groq": {
+                "models": {
+                  "qwen/qwen3.8-27b": {
+                    "limit": { "context": 131072, "output": 900 },
+                    "body": { "reasoning_effort": "none" }
+                  }
+                }
+              }
+            }
+          }
+          JSON
+          prompt='Review the attached pull request diff. Lines marked + are new, and the number in front is the line number in the new file. Report only issues on + lines. The diff is complete: do not use tools. Reply with the JSON only, and use at most two short sentences for each "why" and "fix".'
+          # --file puts the diff in the question. --title avoids a second request to name the session.
+          # Limits are per minute, so wait one minute before a new attempt.
           for attempt in 1 2 3; do
             echo "Attempt $attempt"
-            if timeout 150 opencode run --standalone --agent security-reviewer --model "$MODEL" "$prompt" > "$RUNNER_TEMP/raw-output.txt" \
+            if timeout 120 opencode run --standalone --agent security-reviewer --model "$MODEL" \
+              --title "AI review" --file pr.diff "$prompt" < /dev/null > "$RUNNER_TEMP/raw-output.txt" \
               && grep -q '"findings"' "$RUNNER_TEMP/raw-output.txt"; then
               break
             fi
             echo "Attempt $attempt gave no valid answer"
-            sleep 15
+            if [ "$attempt" -lt 3 ]; then sleep 60; fi
           done
           cat "$RUNNER_TEMP/raw-output.txt"
 

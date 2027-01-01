@@ -42,16 +42,22 @@ function clean(value, max = 800) {
 }
 
 // Returns the review object, or null if the answer is not valid.
+// The model may write text with { } around the JSON, so try every possible
+// start and end, and keep the last object that has a "findings" list.
 function parse(raw) {
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start < 0 || end < start) return null;
-  try {
-    const review = JSON.parse(raw.slice(start, end + 1));
-    return Array.isArray(review.findings) ? review : null;
-  } catch {
-    return null;
+  let review = null;
+  for (let start = raw.indexOf("{"); start >= 0; start = raw.indexOf("{", start + 1)) {
+    for (let end = raw.lastIndexOf("}"); end > start; end = raw.lastIndexOf("}", end - 1)) {
+      try {
+        const value = JSON.parse(raw.slice(start, end + 1));
+        if (Array.isArray(value.findings)) review = value;
+        break;
+      } catch {
+        // Not valid JSON: try a shorter text.
+      }
+    }
   }
+  return review;
 }
 
 function comment(raw) {
