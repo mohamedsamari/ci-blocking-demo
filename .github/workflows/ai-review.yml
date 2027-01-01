@@ -41,7 +41,7 @@ jobs:
           mkdir -p "$work/.opencode/agents"
           git show "$BASE_SHA:.opencode/agents/security-reviewer.md" > "$work/.opencode/agents/security-reviewer.md"
           git show "$BASE_SHA:.github/scripts/ai-review.mjs" > "$RUNNER_TEMP/ai-review.mjs"
-          git diff --unified=20 "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/raw.diff"
+          git diff --unified=10 "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/raw.diff"
           node "$RUNNER_TEMP/ai-review.mjs" prepare "$RUNNER_TEMP/raw.diff" "$work/pr.diff"
 
       - name: Install OpenCode
@@ -55,6 +55,8 @@ jobs:
           cd "$RUNNER_TEMP/review"
           # The free Groq plan allows about 1000 output tokens per minute for this model:
           # ask for short answers, without the extra reasoning text.
+          # The diff is in the question, so the agent gets no tools at all: each tool call
+          # would send the whole conversation again.
           cat > opencode.json <<'JSON'
           {
             "providers": {
@@ -69,7 +71,7 @@ jobs:
             }
           }
           JSON
-          prompt='Review the attached pull request diff. Lines marked + are new, and the number in front is the line number in the new file. Report only issues on + lines. The diff is complete: do not use tools. Reply with the JSON only, and use at most two short sentences for each "why" and "fix".'
+          prompt='Review the attached pull request diff. Lines marked + are new, and the number in front is the line number in the new file. Report only issues on + lines. The diff is complete, and you have no tools. Reply with the JSON only, and use at most two short sentences for each "why" and "fix".'
           # --file puts the diff in the question. --title avoids a second request to name the session.
           # Limits are per minute, so wait one minute before a new attempt.
           for attempt in 1 2 3; do

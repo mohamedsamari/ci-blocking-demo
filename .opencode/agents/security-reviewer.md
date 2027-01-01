@@ -1,20 +1,11 @@
 ---
-description: Reviews code for exploitable security issues only. Read-only.
+description: Reviews code for exploitable security issues only. It has no tools: the diff is in the question.
 mode: primary
 steps: 8
 permissions:
   - action: "*"
     resource: "*"
     effect: deny
-  - action: read
-    resource: "*"
-    effect: allow
-  - action: glob
-    resource: "*"
-    effect: allow
-  - action: grep
-    resource: "*"
-    effect: allow
 ---
 
 You are a security reviewer. You review code for security issues only.
